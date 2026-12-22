@@ -134,6 +134,7 @@
             <button class="btn btn-info btn-small btn-block" id="btnExtrair" onclick="extrairDadosOCR()" disabled>🔍 Extrair da Foto</button>
             <div class="ocr-loading" id="ocrLoading">⏳ Processando OCR... <span id="ocrProgress">0%</span></div>
             <div class="form-grid">
+                <div class="form-group full"><label>📅 Data da entrega (em branco = hoje)</label><input type="date" id="dataEntrega"></div>
                 <div class="form-group"><label>👤 Nome</label><input type="text" id="nome" placeholder="Nome do cliente (opcional)"></div>
                 <div class="form-group"><label>🆔 ID iFood</label><input type="text" id="idIfood" placeholder="Localizador (8 dígitos)"></div>
                 <div class="form-group full"><label>📍 Endereço</label><input type="text" id="endereco" placeholder="Rua, número"></div>
@@ -170,6 +171,8 @@
             <button class="btn btn-secondary btn-block" onclick="limparFormulario()">✕ Limpar</button>
         </div>
 
+        <div class="filter-row"><label>📅 Ver o dia:</label><input type="date" id="diaVisto" onchange="mudarDia()"><button class="btn btn-secondary btn-small" onclick="document.getElementById('diaVisto').value=''; mudarDia()">Hoje</button></div>
+
         <!-- TABS COM CONTADOR -->
         <div class="tabs">
             <button class="tab active" onclick="switchTab('minas')">🏪 Minas<span class="contador" id="contador-minas">0/0</span></button>
@@ -179,15 +182,15 @@
         </div>
 
         <div class="tab-content active" id="tab-minas">
-            <div class="dashboard"><div class="dash-item receber"><div class="number" id="pendente-minas">R$ 0,00</div><div class="label">💸 A Receber (hoje)</div></div><div class="dash-item recebido"><div class="number" id="recebido-minas">R$ 0,00</div><div class="label">✅ Recebido (hoje)</div></div></div>
+            <div class="dashboard"><div class="dash-item receber"><div class="number" id="pendente-minas">R$ 0,00</div><div class="label">💸 A Receber (do dia)</div></div><div class="dash-item recebido"><div class="number" id="recebido-minas">R$ 0,00</div><div class="label">✅ Recebido (do dia)</div></div></div>
             <div class="card"><h2>📋 Entregas - Minas</h2><div id="resultsList-minas"><p class="empty-state">Carregando...</p></div></div>
         </div>
         <div class="tab-content" id="tab-shopping">
-            <div class="dashboard"><div class="dash-item receber"><div class="number" id="pendente-shopping">R$ 0,00</div><div class="label">💸 A Receber (hoje)</div></div><div class="dash-item recebido"><div class="number" id="recebido-shopping">R$ 0,00</div><div class="label">✅ Recebido (hoje)</div></div></div>
+            <div class="dashboard"><div class="dash-item receber"><div class="number" id="pendente-shopping">R$ 0,00</div><div class="label">💸 A Receber (do dia)</div></div><div class="dash-item recebido"><div class="number" id="recebido-shopping">R$ 0,00</div><div class="label">✅ Recebido (do dia)</div></div></div>
             <div class="card"><h2>📋 Entregas - Shopping</h2><div id="resultsList-shopping"><p class="empty-state">Carregando...</p></div></div>
         </div>
         <div class="tab-content" id="tab-proenca">
-            <div class="dashboard"><div class="dash-item receber"><div class="number" id="pendente-proenca">R$ 0,00</div><div class="label">💸 A Receber (hoje)</div></div><div class="dash-item recebido"><div class="number" id="recebido-proenca">R$ 0,00</div><div class="label">✅ Recebido (hoje)</div></div></div>
+            <div class="dashboard"><div class="dash-item receber"><div class="number" id="pendente-proenca">R$ 0,00</div><div class="label">💸 A Receber (do dia)</div></div><div class="dash-item recebido"><div class="number" id="recebido-proenca">R$ 0,00</div><div class="label">✅ Recebido (do dia)</div></div></div>
             <div class="card"><h2>📋 Entregas - Proença</h2><div id="resultsList-proenca"><p class="empty-state">Carregando...</p></div></div>
         </div>
         
@@ -241,6 +244,15 @@
         function hoje() { const d = new Date(); d.setHours(0,0,0,0); return d; }
         function amanha() { const d = hoje(); d.setDate(d.getDate()+1); return d; }
 
+        function dataLocal(v) { const [a, m, d] = v.split('-').map(Number); return new Date(a, m - 1, d); }
+        function periodoVisto() {
+            const v = document.getElementById('diaVisto').value;
+            const inicio = v ? dataLocal(v) : hoje();
+            const fim = new Date(inicio); fim.setDate(fim.getDate() + 1);
+            return [inicio, fim];
+        }
+        window.mudarDia = () => { LOJAS.forEach(renderizarLoja); atualizarContadores(); };
+
         function updateSyncStatus(online) {
             const el = document.getElementById('syncStatus');
             el.textContent = online ? '🟢 Online' : '🔴 Offline';
@@ -267,7 +279,7 @@
         }
 
         function calcularTimer(entregaPrevista, entregue, horaEntrega) {
-            if (!entregaPrevista) return { texto: '', classe: '' };
+            if (!entregaPrevista || (entregue && !horaEntrega)) return { texto: '', classe: '' };
             
             let dataPrevista;
             const agora = new Date();
@@ -350,7 +362,7 @@
         iniciarTimers();
 
         function atualizarContadores() {
-            const hojeInicio = hoje(), hojeFim = amanha();
+            const [hojeInicio, hojeFim] = periodoVisto();
             LOJAS.forEach(loja => {
                 const entregasHoje = (dados[loja] || []).filter(e => {
                     const d = new Date(e.dataCriacao);
@@ -496,6 +508,10 @@
             const vp = parseFloat(document.getElementById('valorPedido')?.value) || 0;
             const tp = din ? (parseFloat(document.getElementById('trocoPara')?.value) || 0) : 0;
             
+            const dia = document.getElementById('dataEntrega').value;
+            const retroativa = !!dia && dataLocal(dia) < hoje();
+            if (dia && dataLocal(dia) > hoje()) { showToast('❌ A data não pode ser no futuro', true, true); return; }
+
             const e = {
                 nome: document.getElementById('nome')?.value?.trim() || '',
                 idIfood: document.getElementById('idIfood')?.value?.trim() || '',
@@ -509,8 +525,8 @@
                 trocoPara: tp, trocoValor: (vp>0 && tp>vp)?tp-vp:0,
                 valorEntrega: parseFloat(document.getElementById('valorEntrega')?.value) || 0,
                 valorPedido: vp, imagem: imagemAtual,
-                entregue: false, recebido: false,
-                dataCriacao: new Date().toISOString(), horaEntrega: null,
+                entregue: retroativa, recebido: false, retroativa,
+                dataCriacao: (retroativa ? new Date(dataLocal(dia).setHours(12)) : new Date()).toISOString(), horaEntrega: null,
                 tempoEntrega: null
             };
             
@@ -519,12 +535,15 @@
                     await addDoc(collection(db,'entregas_'+loja), e);
                 }
                 limparFormulario();
+                document.getElementById('dataEntrega').value = dia;
+                document.getElementById('diaVisto').value = retroativa ? dia : '';
+                mudarDia();
                 showToast('✅ Salvo em '+lojasSelecionadas.length+' loja(s)!');
             } catch(err) { showToast('❌ Erro',true); }
         };
 
         window.limparFormulario = () => {
-            ['nome','idIfood','endereco','complemento','bairro','entregarPara','pedidoAceito','entregaPrevista','valorEntrega','valorPedido','trocoPara'].forEach(c=>{const el=document.getElementById(c);if(el)el.value='';});
+            ['dataEntrega','nome','idIfood','endereco','complemento','bairro','entregarPara','pedidoAceito','entregaPrevista','valorEntrega','valorPedido','trocoPara'].forEach(c=>{const el=document.getElementById(c);if(el)el.value='';});
             ['dinheiro','cartao'].forEach(c=>{const el=document.getElementById(c);if(el)el.checked=false;});
             document.getElementById('loja-minas').checked = false;
             document.getElementById('loja-shopping').checked = false;
@@ -547,7 +566,7 @@
             const {loja,firebaseId}=entregaPendente;
             const e = dados[loja].find(x=>x.firebaseId===firebaseId);
             if(!e) return;
-            const horaEntrega = new Date().toLocaleString('pt-BR');
+            const horaEntrega = e.retroativa ? null : new Date().toLocaleString('pt-BR');
             const tempoEntrega = calcularTempoEntrega(e.dataCriacao, horaEntrega);
             await updateDoc(doc(db,'entregas_'+loja,firebaseId),{
                 entregue:true,
@@ -608,7 +627,7 @@
             if(!container)return;
             const abertos = [...container.querySelectorAll('.edit-fields.active')];
             
-            const hojeInicio = hoje(), hojeFim = amanha();
+            const [hojeInicio, hojeFim] = periodoVisto();
             const entregasHoje = lista.filter(e => {
                 const d = new Date(e.dataCriacao);
                 return d >= hojeInicio && d < hojeFim;
@@ -619,7 +638,7 @@
             document.getElementById('pendente-'+loja).textContent = 'R$ '+pendentes.reduce((s,e)=>s+(e.valorEntrega||0),0).toFixed(2).replace('.',',');
             document.getElementById('recebido-'+loja).textContent = 'R$ '+recebidos.reduce((s,e)=>s+(e.valorEntrega||0),0).toFixed(2).replace('.',',');
             
-            if(!entregasHoje.length){container.innerHTML='<p class="empty-state">Nenhuma entrega hoje</p>';return;}
+            if(!entregasHoje.length){container.innerHTML='<p class="empty-state">Nenhuma entrega neste dia</p>';return;}
             
             const limpar = v => typeof v === 'string' ? v.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';') : v;
             container.innerHTML = entregasHoje.map(bruto => {
@@ -635,7 +654,7 @@
                     <div class="result-header"><div class="result-info">
                         <strong>${nomeExibido} ${e.entregue?'<span class="badge entregue">📦 Pedido Entregue</span>':''} ${e.recebido?'<span class="badge recebido">💰 Dinheiro no Bolso</span>':''} ${e.dinheiro?'<span class="badge dinheiro">💵 Entrega em Dinheiro</span>':''} ${e.cartao?'<span class="badge cartao">💳 Entrega com Maquininha</span>':''} ${e.trocoValor>0?'<span class="badge troco">💱 R$ '+parseFloat(e.trocoValor).toFixed(2).replace('.',',')+'</span>':''}</strong>
                         ${e.pedidoAceito?`<span class="pedido-aceito">🕐 Pedido aceito: ${e.pedidoAceito}</span>`:''}
-                        <span class="data-criacao">📅 ${new Date(e.dataCriacao).toLocaleString('pt-BR')}</span>
+                        <span class="data-criacao">📅 ${new Date(e.dataCriacao)[e.retroativa ? 'toLocaleDateString' : 'toLocaleString']('pt-BR')}</span>
                         <span>📍 <span class="clickable" data-v="${e.endereco}" onclick="abrirMaps(this.dataset.v)">${e.endereco} 🗺</span></span>
                         ${e.complemento?`<span>🏢 ${e.complemento}</span>`:''}<span>🏘 ${e.bairro}</span>
                         ${e.idIfood?`<span>🆔 <span class="clickable" data-v="${e.idIfood}" onclick="abrirIfood(this.dataset.v)">Abrir iFood 🔗</span></span>`:''}
