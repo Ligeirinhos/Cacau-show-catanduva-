@@ -103,13 +103,22 @@
         .consolidado-item .number { font-size: 1.8em; font-weight: bold; color: var(--dourado); }
         .consolidado-item .label { font-size: 0.8em; color: var(--creme); opacity: 0.8; margin-top: 3px; }
         .ocr-loading { text-align: center; display: none; margin: 5px 0; }
+        #telaLogin { text-align: center; max-width: 320px; margin: 25vh auto 0; }
+        body:not(.logado) .container > :not(#telaLogin):not(h1) { display: none; }
+        body.logado #telaLogin { display: none; }
     </style>
 </head>
 <body>
     <div class="container">
         <h1>🍫 Cacau Show - Entregas</h1>
         <p class="subtitle">Catanduva - SP</p>
+        <form id="telaLogin" onsubmit="entrar(); return false;">
+            <div class="form-group"><input type="email" id="loginEmail" placeholder="E-mail" autocomplete="username" required></div>
+            <div class="form-group"><input type="password" id="loginSenha" placeholder="Senha" autocomplete="current-password" required></div>
+            <button type="submit" class="btn btn-primary btn-block">Entrar</button>
+        </form>
         <p class="sync-status" id="syncStatus">🔄 Conectando...</p>
+        <p style="text-align:right"><button class="btn btn-secondary btn-small" onclick="sair()">Sair</button></p>
         
         <!-- NOVA ENTREGA FIXA -->
         <div class="card">
@@ -211,10 +220,17 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+        import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
         import { getFirestore, collection, addDoc, deleteDoc, doc, updateDoc, query, orderBy, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
         
         const fb = initializeApp({ apiKey: "AIzaSyDJiTkxIwO5_Sh5AksXwmfWl0NnzmhMnqM", authDomain: "cacau-show-catanduva.firebaseapp.com", projectId: "cacau-show-catanduva", storageBucket: "cacau-show-catanduva.firebasestorage.app", messagingSenderId: "213727212413", appId: "1:213727212413:web:e63419fbec41dceb881214" });
         const db = getFirestore(fb);
+        const auth = getAuth(fb);
+        let cancelar = [];
+        window.entrar = () => signInWithEmailAndPassword(auth, document.getElementById('loginEmail').value.trim(), document.getElementById('loginSenha').value)
+            .then(() => { document.getElementById('loginSenha').value = ''; })
+            .catch(err => showToast(err.code === 'auth/invalid-credential' ? '❌ E-mail ou senha incorretos' : '❌ Não entrou: ' + err.code, true, true));
+        window.sair = () => signOut(auth);
         const LOJAS = ['minas', 'shopping', 'proenca'];
         const LINK_IFOOD = 'https://confirmacao-entrega-propria.ifood.com.br/numero-pedido';
         let dados = { minas: [], shopping: [], proenca: [] };
@@ -231,18 +247,15 @@
             el.className = 'sync-status ' + (online ? 'online' : 'offline');
         }
 
+        function lerDataBR(texto) {
+            const [d, m, a, h = 0, min = 0, seg = 0] = texto.match(/\d+/g).map(Number);
+            return new Date(a, m - 1, d, h, min, seg);
+        }
+
         function calcularTempoEntrega(dataCriacao, horaEntrega) {
             if (!dataCriacao || !horaEntrega) return null;
-            try {
-                const inicio = new Date(dataCriacao);
-                const partesHora = horaEntrega.split(' ');
-                const dataHora = partesHora.length > 1 ? partesHora[1] : horaEntrega;
-                const [h, m] = dataHora.split(':').map(Number);
-                const fim = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate(), h, m);
-                const diffMin = Math.round((fim - inicio) / 60000);
-                if (diffMin < 0) return Math.abs(diffMin);
-                return diffMin;
-            } catch(e) { return null; }
+            const diffMin = Math.round((lerDataBR(horaEntrega) - new Date(dataCriacao)) / 60000);
+            return Number.isFinite(diffMin) ? Math.max(0, diffMin) : null;
         }
 
         function formatarTempo(minutos) {
@@ -258,7 +271,7 @@
             
             let dataPrevista;
             const agora = new Date();
-            const dataReferencia = entregue && horaEntrega ? new Date(horaEntrega.split('/').reverse().join('-') + 'T' + horaEntrega.split(' ')[1]) : agora;
+            const dataReferencia = entregue && horaEntrega ? lerDataBR(horaEntrega) : agora;
             
             if (entregaPrevista.includes('/')) {
                 const partes = entregaPrevista.split(' ');
@@ -304,21 +317,33 @@
             }
         }
 
-        LOJAS.forEach(loja => {
-            const q = query(collection(db, 'entregas_' + loja), orderBy('dataCriacao', 'desc'));
-            onSnapshot(q, (snapshot) => {
-                dados[loja] = [];
-                snapshot.forEach(doc => dados[loja].push({ ...doc.data(), firebaseId: doc.id }));
-                renderizarLoja(loja);
-                atualizarContadores();
-                updateSyncStatus(true);
-            }, () => updateSyncStatus(false));
+        onAuthStateChanged(auth, user => {
+            cancelar.forEach(f => f()); cancelar = [];
+            document.body.classList.toggle('logado', !!user);
+            if (!user) {
+                LOJAS.forEach(l => { dados[l] = []; renderizarLoja(l); });
+                atualizarContadores(); limparFormulario();
+                return;
+            }
+            LOJAS.forEach(loja => {
+                const q = query(collection(db, 'entregas_' + loja), orderBy('dataCriacao', 'desc'));
+                cancelar.push(onSnapshot(q, (snapshot) => {
+                    dados[loja] = [];
+                    snapshot.forEach(d => dados[loja].push({ ...d.data(), firebaseId: d.id }));
+                    renderizarLoja(loja);
+                    atualizarContadores();
+                    updateSyncStatus(true);
+                }, err => {
+                    updateSyncStatus(false);
+                    if (err.code === 'permission-denied') showToast('❌ Esta conta não tem acesso', true, true);
+                }));
+            });
         });
 
         function iniciarTimers() {
             if (timerInterval) clearInterval(timerInterval);
             timerInterval = setInterval(() => {
-                LOJAS.forEach(loja => renderizarLoja(loja));
+                LOJAS.forEach(loja => { if (!document.querySelector(`#resultsList-${loja} .edit-fields.active`)) renderizarLoja(loja); });
                 atualizarContadores();
             }, 30000);
         }
@@ -481,7 +506,7 @@
                 entreguePara: '', pedidoAceito: document.getElementById('pedidoAceito')?.value?.trim() || '',
                 entregaPrevista: document.getElementById('entregaPrevista')?.value?.trim() || '',
                 dinheiro: din, cartao: document.getElementById('cartao')?.checked || false,
-                trocoPara: tp, trocoValor: (tp>vp)?tp-vp:0,
+                trocoPara: tp, trocoValor: (vp>0 && tp>vp)?tp-vp:0,
                 valorEntrega: parseFloat(document.getElementById('valorEntrega')?.value) || 0,
                 valorPedido: vp, imagem: imagemAtual,
                 entregue: false, recebido: false,
@@ -534,19 +559,25 @@
         };
         window.cancelarEntrega = () => { document.getElementById('modalEntregue').classList.remove('active'); entregaPendente={loja:null,firebaseId:null}; };
         window.toggleRecebido = (loja, firebaseId) => { const e=dados[loja].find(x=>x.firebaseId===firebaseId); if(e)updateDoc(doc(db,'entregas_'+loja,firebaseId),{recebido:!e.recebido}); };
-        window.toggleEdit = (loja, firebaseId) => { document.getElementById('edit-'+firebaseId).classList.toggle('active'); };
+        window.toggleEdit = (loja, firebaseId) => { const el = document.getElementById('edit-'+firebaseId); if (!el.classList.toggle('active')) { el.removeAttribute('id'); renderizarLoja(loja); } };
 
         window.salvarEdicao = async (loja, firebaseId) => {
-            await updateDoc(doc(db,'entregas_'+loja,firebaseId),{
+            const vp = parseFloat(document.getElementById('editValorPedido-'+firebaseId).value)||0;
+            const tp = parseFloat(document.getElementById('editTrocoPara-'+firebaseId).value)||0;
+            const alteracoes = {
                 nome: document.getElementById('editNome-'+firebaseId).value,
                 endereco: document.getElementById('editEndereco-'+firebaseId).value,
                 complemento: document.getElementById('editComplemento-'+firebaseId).value,
                 bairro: document.getElementById('editBairro-'+firebaseId).value,
                 entreguePara: document.getElementById('editEntreguePara-'+firebaseId)?.value||'',
                 valorEntrega: parseFloat(document.getElementById('editValor-'+firebaseId).value)||0,
-                valorPedido: parseFloat(document.getElementById('editValorPedido-'+firebaseId).value)||0,
-                trocoPara: parseFloat(document.getElementById('editTrocoPara-'+firebaseId).value)||0
-            }); showToast('✅ Atualizado!');
+                valorPedido: vp,
+                trocoPara: tp,
+                trocoValor: (vp>0 && tp>vp) ? tp-vp : 0
+            };
+            document.getElementById('edit-'+firebaseId).classList.remove('active');
+            await updateDoc(doc(db,'entregas_'+loja,firebaseId), alteracoes);
+            showToast('✅ Atualizado!');
         };
 
         window.abrirMaps = (end) => { window.open('https://www.google.com/maps/search/'+encodeURIComponent(end+', Catanduva - SP'),'_blank'); };
@@ -575,6 +606,7 @@
             const lista = dados[loja] || [];
             const container = document.getElementById('resultsList-'+loja);
             if(!container)return;
+            const abertos = [...container.querySelectorAll('.edit-fields.active')];
             
             const hojeInicio = hoje(), hojeFim = amanha();
             const entregasHoje = lista.filter(e => {
@@ -589,9 +621,10 @@
             
             if(!entregasHoje.length){container.innerHTML='<p class="empty-state">Nenhuma entrega hoje</p>';return;}
             
-            container.innerHTML = entregasHoje.map(e => {
+            const limpar = v => typeof v === 'string' ? v.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';') : v;
+            container.innerHTML = entregasHoje.map(bruto => {
+                const e = Object.fromEntries(Object.entries(bruto).map(([k, v]) => [k, limpar(v)]));
                 const id = e.firebaseId;
-                const esc = (s) => (s||'').replace(/'/g,"\\'").replace(/"/g,'&quot;');
                 const timer = calcularTimer(e.entregaPrevista, e.entregue, e.horaEntrega);
                 const timerHTML = timer.texto ? `<span class="timer ${timer.classe}">${timer.texto}</span>` : '';
                 const tempoFormatado = e.tempoEntrega ? formatarTempo(e.tempoEntrega) : '';
@@ -603,9 +636,9 @@
                         <strong>${nomeExibido} ${e.entregue?'<span class="badge entregue">📦 Pedido Entregue</span>':''} ${e.recebido?'<span class="badge recebido">💰 Dinheiro no Bolso</span>':''} ${e.dinheiro?'<span class="badge dinheiro">💵 Entrega em Dinheiro</span>':''} ${e.cartao?'<span class="badge cartao">💳 Entrega com Maquininha</span>':''} ${e.trocoValor>0?'<span class="badge troco">💱 R$ '+parseFloat(e.trocoValor).toFixed(2).replace('.',',')+'</span>':''}</strong>
                         ${e.pedidoAceito?`<span class="pedido-aceito">🕐 Pedido aceito: ${e.pedidoAceito}</span>`:''}
                         <span class="data-criacao">📅 ${new Date(e.dataCriacao).toLocaleString('pt-BR')}</span>
-                        <span>📍 <span class="clickable" onclick="abrirMaps('${esc(e.endereco)}')">${e.endereco} 🗺</span></span>
+                        <span>📍 <span class="clickable" data-v="${e.endereco}" onclick="abrirMaps(this.dataset.v)">${e.endereco} 🗺</span></span>
                         ${e.complemento?`<span>🏢 ${e.complemento}</span>`:''}<span>🏘 ${e.bairro}</span>
-                        ${e.idIfood?`<span>🆔 <span class="clickable" onclick="abrirIfood('${esc(e.idIfood)}')">Abrir iFood 🔗</span></span>`:''}
+                        ${e.idIfood?`<span>🆔 <span class="clickable" data-v="${e.idIfood}" onclick="abrirIfood(this.dataset.v)">Abrir iFood 🔗</span></span>`:''}
                         ${e.entregarPara?`<span>📦 Para: ${e.entregarPara}</span>`:''}
                         ${e.entreguePara?`<span>✅ Recebeu: ${e.entreguePara}</span>`:''}
                         ${e.entregaPrevista?`<span>⏰ Prev: ${e.entregaPrevista} ${timerHTML}</span>`:''}
@@ -614,7 +647,7 @@
                         ${e.trocoValor>0?`<span style="color:#27ae60;font-size:0.75em;">💰 Enviar R$ ${parseFloat(e.trocoValor).toFixed(2).replace('.',',')} de troco</span>`:''}
                     </div>
                     <div style="text-align:right;"><div class="result-value ${e.recebido?'recebido':'pendente'}">R$ ${(e.valorEntrega||0).toFixed(2).replace('.',',')}</div>${e.valorPedido>0?`<div style="font-size:0.7em;opacity:0.6;">Pedido: R$ ${e.valorPedido.toFixed(2).replace('.',',')}</div>`:''}</div></div>
-                    ${e.imagem?`<img src="${e.imagem}" class="foto-entrega" onclick="expandirFoto('${e.imagem}')" loading="lazy" alt="Foto">`:''}
+                    ${e.imagem?`<img src="${e.imagem}" class="foto-entrega" onclick="expandirFoto(this.src)" loading="lazy" alt="Foto">`:''}
                     <div class="result-actions">
                         <button class="btn ${e.entregue?'btn-success':'btn-primary'} btn-small" onclick="toggleEntregue('${loja}','${id}')">${e.entregue?'✅ Entregue':'📦 Entregue'}</button>
                         <button class="btn ${e.recebido?'btn-success':'btn-primary'} btn-small" onclick="toggleRecebido('${loja}','${id}')">${e.recebido?'✅ Recebido':'💰 Recebido'}</button>
@@ -622,15 +655,16 @@
                         <button class="btn btn-secondary btn-small" onclick="removerEntrega('${loja}','${id}')">🗑</button>
                     </div>
                     <div class="edit-fields" id="edit-${id}">
-                        <div class="edit-row"><div><label>Nome</label><input value="${esc(e.nome)}" id="editNome-${id}"></div><div><label>Endereço</label><input value="${esc(e.endereco)}" id="editEndereco-${id}"></div></div>
-                        <div class="edit-row"><div><label>Complemento</label><input value="${esc(e.complemento||'')}" id="editComplemento-${id}"></div><div><label>Bairro</label><input value="${esc(e.bairro)}" id="editBairro-${id}"></div></div>
-                        <div class="edit-row"><div><label>Entregue para</label><input value="${esc(e.entreguePara||'')}" id="editEntreguePara-${id}"></div></div>
+                        <div class="edit-row"><div><label>Nome</label><input value="${e.nome||''}" id="editNome-${id}"></div><div><label>Endereço</label><input value="${e.endereco||''}" id="editEndereco-${id}"></div></div>
+                        <div class="edit-row"><div><label>Complemento</label><input value="${e.complemento||''}" id="editComplemento-${id}"></div><div><label>Bairro</label><input value="${e.bairro||''}" id="editBairro-${id}"></div></div>
+                        <div class="edit-row"><div><label>Entregue para</label><input value="${e.entreguePara||''}" id="editEntreguePara-${id}"></div></div>
                         <div class="edit-row"><div><label>Valor Entrega</label><input type="number" step="0.01" value="${e.valorEntrega||0}" id="editValor-${id}"></div><div><label>Valor Pedido</label><input type="number" step="0.01" value="${e.valorPedido||0}" id="editValorPedido-${id}"></div></div>
                         <div class="edit-row"><div><label>Troco para</label><input type="number" step="0.01" value="${e.trocoPara||0}" id="editTrocoPara-${id}"></div></div>
                         <button class="btn btn-primary btn-small" onclick="salvarEdicao('${loja}','${id}')">💾 Salvar</button>
                     </div>
                 </div>`;
             }).join('');
+            abertos.forEach(el => document.getElementById(el.id)?.replaceWith(el));
         }
 
         window.atualizarConsolidadas = () => {
